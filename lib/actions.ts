@@ -1,54 +1,80 @@
 'use server'
-// lib/actions.ts
-// Server Actions — funções que rodam EXCLUSIVAMENTE no servidor
-// São chamadas a partir de formulários ou componentes client-side
-// O Next.js garante que nunca serão expostas ao navegador
+/**
+ * lib/actions.ts (refatorado)
+ *
+ * Server Actions — ponto de entrada entre Client Components e a lógica do servidor.
+ *
+ * RESPONSABILIDADE:
+ *   Receber FormData → delegar ao Controller → retornar ActionResult.
+ *   NÃO contém lógica de negócio — isso pertence ao Service.
+ *
+ * O Controller parseia/valida a entrada.
+ * O Service aplica as regras de negócio.
+ * Aqui apenas orquestramos o fluxo e gerenciamos redirect/revalidation.
+ */
 
-import { redirect } from 'next/navigation'
+import { redirect }       from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { createProduto, updateProduto, deleteProduto } from './db'
+import {
+  controllerCriarProduto,
+  controllerAtualizarProduto,
+  controllerExcluirProduto,
+} from '@/controllers/produto.controller'
+import type { ActionResult } from '@/src/shared/errors/error-handler'
 
 // ─── Criar Produto ────────────────────────────────────────────────────────────
-export async function criarProduto(formData: FormData) {
-  const nome      = formData.get('nome')      as string
-  const descricao = formData.get('descricao') as string
-  const preco     = parseFloat(formData.get('preco') as string)
-  const categoria = formData.get('categoria') as string
-  const estoque   = parseInt(formData.get('estoque') as string, 10)
 
-  // Validação básica no servidor
-  if (!nome || isNaN(preco) || !categoria || isNaN(estoque)) {
-    throw new Error('Dados inválidos. Verifique os campos obrigatórios.')
+/**
+ * Compatível com useActionState — recebe prevState + formData.
+ * Redireciona ao produto criado em caso de sucesso.
+ */
+export async function criarProduto(
+  _prevState: ActionResult<unknown>,
+  formData: FormData
+): Promise<ActionResult<unknown>> {
+  const result = await controllerCriarProduto(formData)
+
+  if (!result.success) {
+    // Retorna os erros para o componente exibir via useActionState
+    return result
   }
 
-  const id = createProduto({ nome, descricao, preco, categoria, estoque })
-
-  // Invalida o cache da listagem para que o SSR mostre o novo produto
+  // Invalida o cache da listagem e redireciona
   revalidatePath('/')
-
-  // Redireciona para o detalhe do produto recém criado
-  redirect(`/produtos/${id}`)
+  redirect(`/produtos/${result.data}`)
 }
 
 // ─── Atualizar Produto ────────────────────────────────────────────────────────
-export async function atualizarProduto(id: number, formData: FormData) {
-  const nome      = formData.get('nome')      as string
-  const descricao = formData.get('descricao') as string
-  const preco     = parseFloat(formData.get('preco') as string)
-  const categoria = formData.get('categoria') as string
-  const estoque   = parseInt(formData.get('estoque') as string, 10)
 
-  updateProduto(id, { nome, descricao, preco, categoria, estoque })
+export async function atualizarProduto(
+  id: number,
+  _prevState: ActionResult<unknown>,
+  formData: FormData
+): Promise<ActionResult<unknown>> {
+  const result = await controllerAtualizarProduto(id, formData)
+
+  if (!result.success) {
+    return result
+  }
 
   revalidatePath('/')
   revalidatePath(`/produtos/${id}`)
-
   redirect(`/produtos/${id}`)
 }
 
 // ─── Deletar Produto ──────────────────────────────────────────────────────────
-export async function deletarProduto(id: number) {
-  deleteProduto(id)
+
+/**
+ * Chamado diretamente pelo BotaoExcluir (não usa useActionState).
+ */
+export async function deletarProduto(id: number): Promise<void> {
+  const result = await controllerExcluirProduto(id)
+
+  if (!result.success) {
+    // Em caso de erro na exclusão, não redireciona — o cliente trata
+    throw new Error(result.error)
+  }
+
   revalidatePath('/')
   redirect('/')
 }

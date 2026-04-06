@@ -1,35 +1,70 @@
-// app/api/produtos/route.ts
-// API Route Handler — endpoint REST opcional
-// Útil para integrar com clientes externos ou mobile apps
+/**
+ * app/api/produtos/route.ts
+ *
+ * REST API: GET /api/produtos  →  lista produtos (com filtros)
+ *           POST /api/produtos →  cria produto
+ *
+ * Todas as respostas seguem o formato padronizado do error-handler.
+ */
 
 import { NextRequest, NextResponse } from 'next/server'
-import { getAllProdutos, createProduto } from '@/lib/db'
+import { getProdutoService }    from '@/src/layers/business/produto.service'
+import { parseFiltros }         from '@/controllers/produto.controller'
+import { handleApiError }       from '@/src/shared/errors/error-handler'
+import { CriarProdutoSchema }   from '@/src/shared/dtos/produto.dto'
+import { ValidationError }      from '@/src/shared/errors/app-error'
 
-// GET /api/produtos — retorna todos os produtos em JSON
-export async function GET() {
-  console.log('[SERVIDOR] 📡 API GET /api/produtos')
+// ─── GET /api/produtos ────────────────────────────────────────────────────────
+
+export async function GET(req: NextRequest) {
   try {
-    const produtos = getAllProdutos()
-    return NextResponse.json({ success: true, data: produtos, total: produtos.length })
+    const search = req.nextUrl.searchParams
+    const filtros = parseFiltros({
+      busca:     search.get('busca')     ?? undefined,
+      categoria: search.get('categoria') ?? undefined,
+      pagina:    search.get('pagina')    ?? undefined,
+    })
+
+    const produtos = getProdutoService().listar(filtros)
+
+    return NextResponse.json({
+      data:  produtos,
+      total: produtos.length,
+      filtros,
+    })
   } catch (error) {
-    return NextResponse.json({ success: false, error: 'Erro ao buscar produtos' }, { status: 500 })
+    const err = handleApiError(error)
+    return NextResponse.json({ error: err.error, code: err.code }, { status: err.status })
   }
 }
 
-// POST /api/produtos — cria um novo produto via JSON
-export async function POST(request: NextRequest) {
-  console.log('[SERVIDOR] 📡 API POST /api/produtos')
-  try {
-    const body = await request.json()
-    const { nome, descricao, preco, categoria, estoque } = body
+// ─── POST /api/produtos ───────────────────────────────────────────────────────
 
-    if (!nome || preco === undefined || !categoria || estoque === undefined) {
-      return NextResponse.json({ success: false, error: 'Campos obrigatórios ausentes' }, { status: 400 })
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json()
+
+    // Valida o body JSON com Zod
+    const result = CriarProdutoSchema.safeParse(body)
+    if (!result.success) {
+      const fieldErrors: Record<string, string[]> = {}
+      for (const issue of result.error.issues) {
+        const field = String(issue.path[0] ?? 'geral')
+        fieldErrors[field] = fieldErrors[field] ?? []
+        fieldErrors[field].push(issue.message)
+      }
+      throw new ValidationError('Dados inválidos.', fieldErrors)
     }
 
-    const id = createProduto({ nome, descricao, preco, categoria, estoque })
-    return NextResponse.json({ success: true, id }, { status: 201 })
+    const id = getProdutoService().criar(result.data)
+    const produto = getProdutoService().buscarPorId(id)
+
+    return NextResponse.json({ data: produto }, { status: 201 })
   } catch (error) {
-    return NextResponse.json({ success: false, error: 'Erro ao criar produto' }, { status: 500 })
+    const err = handleApiError(error)
+    return NextResponse.json(
+      { error: err.error, code: err.code, fieldErrors: err.fieldErrors },
+      { status: err.status }
+    )
   }
 }
